@@ -1,59 +1,79 @@
-
 """
-Step 1 of the exam pipeline
-Downloads the SP500 financial news dataset from Hugging Face,
-filters to only NVIDIA (NVDA) articles, saves a clean CSV
+Step 1: Load Kaggle news dataset, filter to NVIDIA, save clean CSV.
+Dataset: miguelaenlle/massive-stock-news-analysis-db-for-nlpbacktests
+Source file: data/raw_analyst_ratings.csv
 """
 
 import pandas as pd
-from huggingface_hub import hf_hub_download
+from pathlib import Path
 
-## Downloading the dataset
-print("Downloading the dataset from Hugging Face... (first time only)")
+INPUT_PATH = "data/raw_analyst_ratings.csv"
+OUTPUT_PATH = "data/nvidia_news.csv"
+## i can change the ticker here if i want to look into different companies
+TICKER = "NVDA"
 
-## this is where the actual downlaod is happening, it runs first time and caches the file locally for future use
-file_path = hf_hub_download(
-    repo_id="KrossKinetic/SP500-Financial-News-Articles-Time-Series",
-    filename="stock_data_articles.jsonl",
-    repo_type="dataset"
-)
+print(f"Loading {INPUT_PATH}... (this may take 20-30 seconds for 1M+ rows)")
+## using low_memory=false to load the whole file at once
+df = pd.read_csv( INPUT_PATH,low_memory=False,)
 
-print(f"Saved to: {file_path}")
 
-## Loading into pandas 
-print("Loading into pandas...")
-df = pd.read_json(file_path, lines=True)
-
-print(f"Total articles in dataset: {len(df):,}")
 print(f"Columns: {df.columns.tolist()}")
+print(f"Total headlines in dataset: {len(df):,}")
+print(f"Unique tickers: {df['stock'].nunique():,}")
 
-## Filter to only NVIDIA data as that is the company i'e decided to do the project on 
-nvda = df[df["symbol"] == "NVDA"].copy()
-print(f"\nNVIDIA articles: {len(nvda):,}")
+## this didnt work i got an error form this as the adte column was different then i thought 
+## print(f"Date range: {df['date'].min().date()} to {df['date'].max().date()}")
 
-## Going to do some small clean up: parse dates, drop stubs
-nvda["date"] = pd.to_datetime(nvda["Publishdate"])
-nvda["word_count"] = nvda["Text"].str.split().str.len()
+## this is i add later as to see why i got the error form the date column 
+## and it looks more like timestamp as in dates + timezone together 
+print(f"\nSample raw date values:")
+print(df["date"].dropna().astype(str).head(5).tolist())
 
-## i'm going to drop articles that are less then 50 words basically short articles that are not useful for analysis
-nvda = nvda[nvda["word_count"] >= 50]  
-print(f"After dropping stubs (<50 words): {len(nvda):,}")
 
-## Here i'm only keeping the columns I need
-nvda = nvda[["date", "symbol", "Title", "Text", "links"]].sort_values("date")
-nvda = nvda.reset_index(drop=True)
 
-## Save 
-out_path = "data/nvidia_news.csv"
+## here i'm trying to be a bit careful here onlt taking first 10 characters from the date column values 
+df["date"] = pd.to_datetime(df["date"].astype(str).str[:10], errors="coerce")
 
-## trying to be a bit smart here, by not adding an extra index column to the csv file or 
-## else it be like an extra column with 0,1,2
-nvda.to_csv(out_path, index=False)
+## and to have clean column drop any of the rows wiith NAT (not-a-time)
+df = df.dropna(subset=["date"])
 
-print(f"\nSaved {len(nvda):,} NVIDIA articles to {out_path}")
+
+print(f"\nAfter date parse: {len(df):,} rows kept")
+print(f"Date range: {df['date'].min().date()} to {df['date'].max().date()}")
+
+
+## Now i can filter to NVIDIA 
+nvda = df[df["stock"] == TICKER].copy()
+print(f"\n{TICKER} headlines: {len(nvda):,}")
+
+
+## if i did any mistake to get the actual nvidia ticker thiswill get me the top 20 tickers
+if len(nvda) == 0:
+    print("No rows for NVDA. Check the 'stock' column values below:")
+    print(df["stock"].value_counts().head(20))
+    raise SystemExit
+
+## sorting the filterd values by date
+nvda = nvda.sort_values("date").reset_index(drop=True)
+
+## i originally didnt wanted to do this as the the earlier headline number was good for me 
+nvda = nvda.drop_duplicates(subset=["headline"])  
+
+## Keep only the columns needed
+keep_cols = [c for c in ["headline", "date", "stock", "publisher", "url"] if c in nvda.columns]
+nvda = nvda[keep_cols]
+
+## Saving the data to the file path
+Path("data").mkdir(exist_ok=True)
+nvda.to_csv(OUTPUT_PATH, index=False)
+print(f"\nSaved {len(nvda):,} unique {TICKER} headlines to {OUTPUT_PATH}")
 print(f"Date range: {nvda['date'].min().date()} to {nvda['date'].max().date()}")
 
-## Peek at a few 
-print("\nFirst 3 headlines:")
-for i, row in nvda.head(3).iterrows():
-    print(f"  [{row['date'].date()}] {row['Title']}")
+## looking at how the data looks like finally 
+print("\nFirst 5 headlines:")
+for _, row in nvda.head(5).iterrows():
+    print(f"  [{row['date'].date()}] {row['headline'][:90]}")
+
+## Headlines per year and i also do a sortting by year 
+print("\nHeadlines per year:")
+print(nvda["date"].dt.year.value_counts().sort_index())
